@@ -66,4 +66,5 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           pip install -q huggingface_hub
-          hf upload-large-folder joelnitta/taxastand-refs out --repo-type dataset
+          # the Python API is steadier than the CLI's command names
+          python3 -c "from huggingface_hub import HfApi; HfApi().upload_large_folder(repo_id='joelnitta/taxastand-refs', repo_type='dataset', folder_path='out')"
