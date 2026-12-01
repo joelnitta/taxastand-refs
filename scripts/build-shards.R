@@ -5,15 +5,16 @@
 #
 # Shards are keyed by the first word of scientificName, NOT the `genus` column:
 # for synonyms taxadb fills `genus` from the accepted name, but taxastand
-# matches on the genus in the name itself.
+# matches on the genus in the name itself. Non-letters at either end of that
+# word are dropped (hybrid signs, and the quotes NCBI puts around invalid names).
 #
 # For each first letter L of that genus, out_dir/<provider>/<L>.parquet holds, for
 # every genus G starting with L, G's rows plus the accepted-name rows its
 # synonyms point to (these may be in other genera). `shard_genus` says which
 # genus G a row was kept for; rows are sorted by it, so the row-group
 # min/max statistics let a reader fetch only the row groups for G. Rows
-# can occur under several shard_genus values; readers drop duplicate taxonIDs
-# (rows without a taxonID are never duplicated).
+# can occur under several shard_genus values; readers drop rows that are
+# identical apart from shard_genus.
 suppressMessages({library(DBI); library(duckdb)})
 args <- commandArgs(TRUE)
 provider <- args[1]; input <- args[2]; out_dir <- args[3]
@@ -32,7 +33,7 @@ have <- dbGetQuery(con, paste("DESCRIBE SELECT * FROM", src))$column_name
 sel <- toString(vapply(intersect(keep, have), q, ""))
 
 dbExecute(con, paste0(
-  "CREATE TEMP TABLE base AS SELECT ", sel, ", coalesce(split_part(trim(replace(scientificName, '×', '')), ' ', 1), '') AS g FROM ", src
+  "CREATE TEMP TABLE base AS SELECT ", sel, ", coalesce(regexp_replace(split_part(trim(replace(scientificName, '× ', '×')), ' ', 1), '^[^[:alpha:]]+|[^[:alpha:]]+$', '', 'g'), '') AS g FROM ", src
 ))
 dbExecute(con, "
 CREATE TEMP TABLE shard AS
@@ -45,7 +46,9 @@ dbExecute(con, "ALTER TABLE shard DROP COLUMN g")
 dbExecute(con, "
 CREATE TEMP TABLE shard2 AS
   WITH d AS (
-    SELECT DISTINCT ON (taxonID, shard_genus) * FROM shard
+    -- whole-row DISTINCT: some sources (ITIS) give one taxonID several rows
+    -- with different accepted names, and all of them must be kept
+    SELECT DISTINCT * FROM shard
       WHERE taxonID IS NOT NULL
     UNION ALL
     -- some sources (FishBase, SeaLifeBase) give synonyms no taxonID; keep

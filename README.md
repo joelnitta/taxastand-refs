@@ -16,7 +16,7 @@ accepted-name rows that those names' synonyms point to. The column
 `shard_genus` gives the genus each row was kept for; files are sorted by it in
 row groups of 2,000 rows, so a reader can fetch just the row groups for one genus
 with HTTP range requests (about 1 MB for a GBIF genus). A taxonID can appear
-under several `shard_genus` values; readers should drop duplicates.
+under several `shard_genus` values; readers should drop rows that are identical apart from `shard_genus`.
 
 `<provider>/<L>.genera.txt` lists the genera in each file (for fuzzy genus
 matching), and `manifest.json` gives each provider's version, license and source.
