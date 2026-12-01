@@ -18,8 +18,9 @@ row groups of 2,000 rows, so a reader can fetch just the row groups for one genu
 with HTTP range requests (about 1 MB for a GBIF genus). A taxonID can appear
 under several `shard_genus` values; readers should drop rows that are identical apart from `shard_genus`.
 
-`<provider>/<L>.genera.txt` lists the genera in each file (for fuzzy genus
-matching), and `manifest.json` gives each provider's version, license and source.
+`<provider>/<L>.genera.txt` lists the genera in each file, and
+`<provider>/genera.txt.gz` lists all of them (for fuzzy matching of a genus
+that is not in the source, as taxastand does), and `manifest.json` gives each provider's version, license and source.
 
 Columns: `taxonID`, `scientificName`, `scientificNameAuthorship`, `taxonRank`,
 `taxonomicStatus`, `acceptedNameUsageID`, `shard_genus`.

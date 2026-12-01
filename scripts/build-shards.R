@@ -75,6 +75,14 @@ for (l in letters_used) {
   ))$shard_genus
   writeLines(g, file.path(out_dir, provider, paste0(l, ".genera.txt")), useBytes = TRUE)
 }
+# All genera in one gzipped file, for fuzzy genus matching across letters (a
+# reader fetches it only when a query genus is not in the source)
+all_genera <- dbGetQuery(con,
+  "SELECT DISTINCT shard_genus FROM shard2 WHERE shard_genus <> '' ORDER BY 1"
+)$shard_genus
+gz <- gzfile(file.path(out_dir, provider, "genera.txt.gz"), "w")
+writeLines(all_genera, gz, useBytes = TRUE)
+close(gz)
 cat(provider, ": ", length(letters_used), " files, ",
     dbGetQuery(con, "SELECT count(*) n FROM shard2")$n, " rows\n", sep = "")
 dbDisconnect(con, shutdown = TRUE)
