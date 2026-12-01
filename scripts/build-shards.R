@@ -1,0 +1,68 @@
+# Re-pack one taxadb Darwin Core Parquet file into genus-sorted shards that a
+# browser can read with HTTP range requests.
+#
+# Usage: Rscript scripts/build-shards.R <provider> <input.parquet> <out_dir>
+#
+# Shards are keyed by the first word of scientificName, NOT the `genus` column:
+# for synonyms taxadb fills `genus` from the accepted name, but taxastand
+# matches on the genus in the name itself.
+#
+# For each first letter L of that genus, out_dir/<provider>/<L>.parquet holds, for
+# every genus G starting with L, G's rows plus the accepted-name rows its
+# synonyms point to (these may be in other genera). `shard_genus` says which
+# genus G a row was kept for; rows are sorted by it, so the row-group
+# min/max statistics let a reader fetch only the row groups for G. Rows
+# can occur under several shard_genus values; readers drop duplicate taxonIDs.
+suppressMessages({library(DBI); library(duckdb)})
+args <- commandArgs(TRUE)
+provider <- args[1]; input <- args[2]; out_dir <- args[3]
+
+# Only what matching and resolving need: this keeps the shards small enough to
+# host (higher ranks and parent IDs are dropped).
+keep <- c(
+  "taxonID", "scientificName", "scientificNameAuthorship", "taxonRank",
+  "taxonomicStatus", "acceptedNameUsageID"
+)
+con <- dbConnect(duckdb())
+dbExecute(con, "SET memory_limit = '4GB'")
+q <- function(x) as.character(dbQuoteIdentifier(con, x))
+src <- paste0("read_parquet(", dbQuoteString(con, input), ")")
+have <- dbGetQuery(con, paste("DESCRIBE SELECT * FROM", src))$column_name
+sel <- toString(vapply(intersect(keep, have), q, ""))
+
+dbExecute(con, paste0(
+  "CREATE TEMP TABLE base AS SELECT ", sel, ", coalesce(split_part(trim(replace(scientificName, '×', '')), ' ', 1), '') AS g FROM ", src
+))
+dbExecute(con, "
+CREATE TEMP TABLE shard AS
+  SELECT *, g AS shard_genus FROM base
+  UNION ALL
+  SELECT t.*, s.g AS shard_genus
+  FROM base s JOIN base t ON s.acceptedNameUsageID = t.taxonID
+  WHERE s.taxonID <> t.taxonID AND t.g <> s.g")
+dbExecute(con, "ALTER TABLE shard DROP COLUMN g")
+dbExecute(con, "
+CREATE TEMP TABLE shard2 AS
+  SELECT DISTINCT ON (taxonID, shard_genus) *,
+    CASE WHEN regexp_matches(upper(left(shard_genus, 1)), '^[A-Z]$')
+         THEN upper(left(shard_genus, 1)) ELSE '_' END AS letter
+  FROM shard")
+
+dir.create(file.path(out_dir, provider), recursive = TRUE, showWarnings = FALSE)
+letters_used <- dbGetQuery(con, "SELECT DISTINCT letter FROM shard2 ORDER BY 1")$letter
+for (l in letters_used) {
+  f <- file.path(out_dir, provider, paste0(l, ".parquet"))
+  dbExecute(con, paste0(
+    "COPY (SELECT * EXCLUDE (letter) FROM shard2 WHERE letter = '", l, "' ",
+    "ORDER BY shard_genus, scientificName) TO ", dbQuoteString(con, f),
+    " (FORMAT parquet, COMPRESSION snappy, ROW_GROUP_SIZE 2000)"
+  ))
+  g <- dbGetQuery(con, paste0(
+    "SELECT DISTINCT shard_genus FROM shard2 WHERE letter = '", l,
+    "' AND shard_genus <> '' ORDER BY 1"
+  ))$shard_genus
+  writeLines(g, file.path(out_dir, provider, paste0(l, ".genera.txt")), useBytes = TRUE)
+}
+cat(provider, ": ", length(letters_used), " files, ",
+    dbGetQuery(con, "SELECT count(*) n FROM shard2")$n, " rows\n", sep = "")
+dbDisconnect(con, shutdown = TRUE)
