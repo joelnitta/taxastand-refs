@@ -1,0 +1,32 @@
+# Write out_dir/manifest.json describing the shards built by build-shards.R.
+# Usage: Rscript scripts/build-manifest.R <taxadb_version> <out_dir>
+args <- commandArgs(TRUE)
+version <- args[1]; out_dir <- args[2]
+tdb <- utils::read.csv(
+  paste0("https://data.source.coop/cboettig/taxadb/", version, "/manifest.csv"),
+  stringsAsFactors = FALSE, na.strings = ""
+)
+tdb <- tdb[tdb$schema == "dwc", ]
+esc <- function(x) paste0('"', gsub('"', '\\\\"', gsub("\\\\", "\\\\\\\\", x)), '"')
+providers <- sort(list.dirs(out_dir, full.names = FALSE, recursive = FALSE))
+entries <- vapply(providers, function(p) {
+  m <- tdb[tdb$provider == p, ][1, ]
+  pq <- list.files(file.path(out_dir, p), pattern = "\\.parquet$")
+  letters_ <- sub("\\.parquet$", "", pq)
+  bytes <- sum(file.size(file.path(out_dir, p, pq)))
+  paste0(
+    esc(p), ": {",
+    '"title": ', esc(m$title), ", ",
+    '"license": ', esc(m$license), ", ",
+    '"upstream_version": ', esc(m$upstream_version), ", ",
+    '"source": ', esc(m$source), ", ",
+    '"bytes": ', format(bytes, scientific = FALSE), ", ",
+    '"letters": [', paste(esc(letters_), collapse = ", "), "]}"
+  )
+}, "")
+json <- paste0(
+  '{"taxadb_version": ', esc(version), ", ",
+  '"built": ', esc(format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")), ", ",
+  '"providers": {\n  ', paste(entries, collapse = ",\n  "), "\n}}\n"
+)
+writeLines(json, file.path(out_dir, "manifest.json"))

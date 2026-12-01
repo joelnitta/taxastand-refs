@@ -12,7 +12,8 @@
 # synonyms point to (these may be in other genera). `shard_genus` says which
 # genus G a row was kept for; rows are sorted by it, so the row-group
 # min/max statistics let a reader fetch only the row groups for G. Rows
-# can occur under several shard_genus values; readers drop duplicate taxonIDs.
+# can occur under several shard_genus values; readers drop duplicate taxonIDs
+# (rows without a taxonID are never duplicated).
 suppressMessages({library(DBI); library(duckdb)})
 args <- commandArgs(TRUE)
 provider <- args[1]; input <- args[2]; out_dir <- args[3]
@@ -39,14 +40,22 @@ CREATE TEMP TABLE shard AS
   UNION ALL
   SELECT t.*, s.g AS shard_genus
   FROM base s JOIN base t ON s.acceptedNameUsageID = t.taxonID
-  WHERE s.taxonID <> t.taxonID AND t.g <> s.g")
+  WHERE s.taxonID IS DISTINCT FROM t.taxonID AND t.g <> s.g")
 dbExecute(con, "ALTER TABLE shard DROP COLUMN g")
 dbExecute(con, "
 CREATE TEMP TABLE shard2 AS
-  SELECT DISTINCT ON (taxonID, shard_genus) *,
+  WITH d AS (
+    SELECT DISTINCT ON (taxonID, shard_genus) * FROM shard
+      WHERE taxonID IS NOT NULL
+    UNION ALL
+    -- some sources (FishBase, SeaLifeBase) give synonyms no taxonID; keep
+    -- them all (ts_format_ref() handles a missing taxonID)
+    SELECT * FROM shard WHERE taxonID IS NULL
+  )
+  SELECT *,
     CASE WHEN regexp_matches(upper(left(shard_genus, 1)), '^[A-Z]$')
          THEN upper(left(shard_genus, 1)) ELSE '_' END AS letter
-  FROM shard")
+  FROM d")
 
 dir.create(file.path(out_dir, provider), recursive = TRUE, showWarnings = FALSE)
 letters_used <- dbGetQuery(con, "SELECT DISTINCT letter FROM shard2 ORDER BY 1")$letter

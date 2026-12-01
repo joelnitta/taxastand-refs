@@ -1,0 +1,64 @@
+name: build
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if the version has not changed
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find versions
+        id: v
+        run: |
+          latest=$(curl -sf "https://data.source.coop/cboettig?list-type=2&prefix=taxadb/&delimiter=/" \
+            | grep -o 'taxadb/[0-9.]*/' | sed 's#taxadb/##; s#/##' | sort -V | tail -1)
+          current=$(curl -sfL "https://huggingface.co/datasets/joelnitta/taxastand-refs/resolve/main/manifest.json" \
+            | grep -o '"taxadb_version": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/' || true)
+          echo "latest=$latest current=$current"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          if [ "$latest" != "$current" ] || [ "${{ inputs.force }}" = "true" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: r-lib/actions/setup-r@v2
+        if: steps.v.outputs.build == 'true'
+        with:
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        if: steps.v.outputs.build == 'true'
+        with:
+          packages: any::duckdb, any::DBI
+
+      - name: Build shards
+        if: steps.v.outputs.build == 'true'
+        env:
+          V: ${{ steps.v.outputs.latest }}
+        run: |
+          mkdir -p raw out
+          for p in fb slb itis ncbi ott col gbif; do
+            curl -sf -o raw/$p.parquet "https://data.source.coop/cboettig/taxadb/$V/dwc_${p}_part_0.parquet"
+            Rscript scripts/build-shards.R $p raw/$p.parquet out
+            rm raw/$p.parquet
+          done
+          Rscript scripts/build-manifest.R "$V" out
+          cp scripts/dataset-card.md out/README.md
+          du -sh out/*
+
+      - name: Upload to Hugging Face
+        if: steps.v.outputs.build == 'true'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          pip install -q huggingface_hub
+          hf upload-large-folder joelnitta/taxastand-refs out --repo-type dataset
