@@ -12,7 +12,11 @@ tdb <- utils::read.csv(
 tdb <- tdb[tdb$schema == "dwc", c("provider", "title", "license", "upstream_version", "source")]
 for (f in extra) tdb <- rbind(tdb, utils::read.csv(f, stringsAsFactors = FALSE))
 esc <- function(x) paste0('"', gsub('"', '\\\\"', gsub("\\\\", "\\\\\\\\", x)), '"')
+# a provider is a folder of shards (skip others, such as an uploader's .cache)
 providers <- sort(list.dirs(out_dir, full.names = FALSE, recursive = FALSE))
+providers <- providers[vapply(providers, function(p) {
+  length(list.files(file.path(out_dir, p), pattern = "\\.parquet$")) > 0
+}, logical(1))]
 entries <- vapply(providers, function(p) {
   m <- tdb[tdb$provider == p, ][1, ]
   pq <- list.files(file.path(out_dir, p), pattern = "\\.parquet$")
