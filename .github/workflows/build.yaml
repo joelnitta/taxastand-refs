@@ -20,13 +20,15 @@ jobs:
       - name: Find versions
         id: v
         run: |
-          latest=$(curl -sf "https://data.source.coop/cboettig?list-type=2&prefix=taxadb/&delimiter=/" \
+          taxadb=$(curl -sf "https://data.source.coop/cboettig?list-type=2&prefix=taxadb/&delimiter=/" \
             | grep -o 'taxadb/[0-9.]*/' | sed 's#taxadb/##; s#/##' | sort -V | tail -1)
-          current=$(curl -sfL "https://huggingface.co/datasets/joelnitta/taxastand-refs/resolve/main/manifest.json" \
-            | grep -o '"taxadb_version": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/' || true)
-          echo "latest=$latest current=$current"
-          echo "latest=$latest" >> "$GITHUB_OUTPUT"
-          if [ "$latest" != "$current" ] || [ "${{ inputs.force }}" = "true" ]; then
+          wfo=$(curl -sfL "https://zenodo.org/api/records/7460141/versions/latest" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["metadata"]["version"])')
+          curl -sfL "https://huggingface.co/datasets/joelnitta/taxastand-refs/resolve/main/manifest.json" -o current.json || echo '{}' > current.json
+          read cur_taxadb cur_wfo < <(python3 -c 'import json; m=json.load(open("current.json")); print(m.get("taxadb_version","-"), m.get("providers",{}).get("wfo",{}).get("upstream_version","-"))')
+          echo "taxadb: latest=$taxadb current=$cur_taxadb; wfo: latest=$wfo current=$cur_wfo"
+          echo "taxadb=$taxadb" >> "$GITHUB_OUTPUT"
+          if [ "$taxadb" != "$cur_taxadb" ] || [ "$wfo" != "$cur_wfo" ] || [ "${{ inputs.force }}" = "true" ]; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -38,12 +40,12 @@ jobs:
       - uses: r-lib/actions/setup-r-dependencies@v2
         if: steps.v.outputs.build == 'true'
         with:
-          packages: any::duckdb, any::DBI
+          packages: any::duckdb, any::DBI, github::joelnitta/taxastand
 
       - name: Build shards
         if: steps.v.outputs.build == 'true'
         env:
-          V: ${{ steps.v.outputs.latest }}
+          V: ${{ steps.v.outputs.taxadb }}
         run: |
           mkdir -p raw out
           for p in fb slb itis ncbi ott col gbif; do
@@ -51,7 +53,10 @@ jobs:
             Rscript scripts/build-shards.R $p raw/$p.parquet out
             rm raw/$p.parquet
           done
-          Rscript scripts/build-manifest.R "$V" out
+          Rscript scripts/wfo-to-parquet.R raw/wfo.parquet raw/wfo-meta.csv
+          Rscript scripts/build-shards.R wfo raw/wfo.parquet out
+          rm raw/wfo.parquet
+          Rscript scripts/build-manifest.R "$V" out raw/wfo-meta.csv
           cp scripts/dataset-card.md out/README.md
           du -sh out/*
 

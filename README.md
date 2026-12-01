@@ -1,7 +1,7 @@
 # taxastand-refs
 
 Genus-sorted copies of the [taxadb](https://docs.ropensci.org/taxadb/) Darwin Core
-snapshots, for the in-browser name resolver on the
+snapshots and of the [World Flora Online](https://wfoplantlist.org/) Plant List, for the in-browser name resolver on the
 [taxastand](https://joelnitta.github.io/taxastand/) website.
 
 The data are published as a Hugging Face dataset:
@@ -28,8 +28,8 @@ Columns: `taxonID`, `scientificName`, `scientificNameAuthorship`, `taxonRank`,
 ## Licenses
 
 Each source keeps its own license (see `manifest.json`): ITIS and NCBI are public
-domain, OTT is CC0, COL and GBIF are CC BY 4.0, FishBase and SeaLifeBase are
-CC BY-NC 4.0. Cite the original source and taxadb (Norman, Chamberlain &
+domain, OTT and WFO are CC0, COL and GBIF are CC BY 4.0, FishBase and SeaLifeBase are
+CC BY-NC 4.0. Cite the original source and, for the taxadb sources, taxadb (Norman, Chamberlain &
 Boettiger 2020, <https://doi.org/10.1111/2041-210X.13440>).
 
 ## Building
@@ -39,5 +39,8 @@ Rscript scripts/build-shards.R itis dwc_itis_part_0.parquet out
 Rscript scripts/build-manifest.R 2026 out
 ```
 
-The `build` workflow checks weekly for a new taxadb snapshot and, if there is one,
+WFO is read with taxastand's own loader (`scripts/wfo-to-parquet.R`, which needs
+taxastand installed) before sharding.
+
+The `build` workflow checks weekly for a new taxadb snapshot or WFO version and, if there is one,
 rebuilds every source and uploads it to Hugging Face (needs the `HF_TOKEN` secret).
