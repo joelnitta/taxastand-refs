@@ -64,7 +64,20 @@ jobs:
         if: steps.v.outputs.build == 'true'
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          V: ${{ steps.v.outputs.taxadb }}
         run: |
-          pip install -q huggingface_hub
-          # the Python API is steadier than the CLI's command names
-          python3 -c "from huggingface_hub import HfApi; HfApi().upload_large_folder(repo_id='joelnitta/taxastand-refs', repo_type='dataset', folder_path='out')"
+          # pinned: the upload API has changed between major versions
+          pip install -q "huggingface_hub>=2.5,<3"
+          python3 - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+          HfApi().upload_folder(
+              repo_id="joelnitta/taxastand-refs",
+              repo_type="dataset",
+              folder_path="out",
+              commit_message=f"Rebuild: taxadb {os.environ['V']}",
+              # remove shard files that this build no longer makes (but not
+              # the Hub's own files, such as .gitattributes)
+              delete_patterns=["*/*.parquet", "*/*.genera.txt", "*/genera.txt.gz"],
+          )
+          PY
