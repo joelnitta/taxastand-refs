@@ -33,7 +33,16 @@ have <- dbGetQuery(con, paste("DESCRIBE SELECT * FROM", src))$column_name
 sel <- toString(vapply(intersect(keep, have), q, ""))
 
 dbExecute(con, paste0(
-  "CREATE TEMP TABLE base AS SELECT ", sel, ", coalesce(regexp_replace(split_part(trim(replace(scientificName, '× ', '×')), ' ', 1), '^[^[:alpha:]]+|[^[:alpha:]]+$', '', 'g'), '') AS g FROM ", src
+  "CREATE TEMP TABLE base AS SELECT ", sel, ", coalesce(regexp_replace(split_part(trim(replace(scientificName, '× ', '×')), ' ', 1), '^[^[:alpha:]]+|[^[:alpha:]]+$', '', 'g'), '') AS g FROM ", src,
+  # NCBI name classes that are not scientific names: "authority" repeats each
+  # name with its author in scientificName (the accepted and synonym rows already
+  # carry the author in scientificNameAuthorship, so it only duplicates results);
+  # the rest are common names, acronyms, BLAST names, type material, etc.
+  # Keep this list the same as .ts_ncbi_drop_status in taxastand (R/ts_sources.R),
+  # which ts_load_ref(source = "ncbi") removes, so the page and R agree.
+  " WHERE coalesce(taxonomicStatus, '') NOT IN ('authority', 'type material', ",
+  "'includes', 'in-part', 'common name', 'genbank common name', 'acronym', ",
+  "'blast name')"
 ))
 dbExecute(con, "
 CREATE TEMP TABLE shard AS
